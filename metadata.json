@@ -1,0 +1,6 @@
+{
+  "name": "Laporan Antar Jemput Lazuardi 2026–2027",
+  "description": "Dasbor analisis operasional armada, jumlah siswa, realisasi tarif, dan pendapatan antar jemput siswa Tahun Ajaran 2026–2027.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
