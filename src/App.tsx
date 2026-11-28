@@ -22,6 +22,8 @@ import { MONTH_FULL, ShuttleReportData, VehicleRecord } from './types/shuttle';
 import { exportNormalizedCsv, parseShuttleCsv } from './utils/csvParser';
 import { formatMonthRangeLabel } from './utils/formatters';
 
+import defaultCsvRaw from '../public/assets/aistudio/ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027_c5eccdb2?raw';
+
 type ReportTab = 'overview' | 'fleet' | 'submissions' | 'tariff';
 
 const DEFAULT_CSV_PATH = '/assets/aistudio/ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027_c5eccdb2';
@@ -48,8 +50,15 @@ const RANGE_PRESETS: { label: string; start: number; end: number }[] = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
-  const [reportData, setReportData] = useState<ShuttleReportData | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [reportData, setReportData] = useState<ShuttleReportData | null>(() => {
+    try {
+      const parsed = parseShuttleCsv(defaultCsvRaw, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
+      return parsed.vehicles.length > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isCustomSource, setIsCustomSource] = useState<boolean>(false);
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleRecord | null>(null);
@@ -59,20 +68,33 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDefaultCsv = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       const response = await fetch(DEFAULT_CSV_PATH);
-      if (!response.ok) {
-        throw new Error(`Gagal memuat berkas data (${response.status})`);
+      if (response.ok) {
+        const text = await response.text();
+        if (!text.trim().startsWith('<')) {
+          const parsed = parseShuttleCsv(text, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
+          if (parsed.vehicles.length > 0) {
+            setReportData(parsed);
+            setIsCustomSource(false);
+            setLoading(false);
+            return;
+          }
+        }
       }
-      const text = await response.text();
-      const parsed = parseShuttleCsv(text, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
-      if (parsed.vehicles.length === 0) {
-        throw new Error('Format berkas CSV tidak dikenali.');
+    } catch {
+      // Fallback to bundled CSV below
+    }
+
+    try {
+      const fallback = parseShuttleCsv(defaultCsvRaw, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
+      if (fallback.vehicles.length > 0) {
+        setReportData(fallback);
+        setIsCustomSource(false);
+      } else {
+        setError('Format berkas CSV tidak dikenali.');
       }
-      setReportData(parsed);
-      setIsCustomSource(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat membaca berkas.');
     } finally {
@@ -125,7 +147,7 @@ export default function App() {
   const handleExportCsv = () => {
     if (!reportData) return;
     const csvContent = exportNormalizedCsv(reportData, startMonth, endMonth);
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;

@@ -372,8 +372,11 @@ export const ExecutiveSummary: React.FC<ExecutiveSummaryProps> = ({
           <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <span>Rentang Tahun Kendaraan</span>
             <span className="font-mono text-slate-700 tabular-nums">
-              {Math.min(...data.vehicles.map((v) => v.tahunMobil))} –{' '}
-              {Math.max(...data.vehicles.map((v) => v.tahunMobil))}
+              {data.vehicles.length > 0
+                ? `${Math.min(...data.vehicles.map((v) => v.tahunMobil))} – ${Math.max(
+                    ...data.vehicles.map((v) => v.tahunMobil)
+                  )}`
+                : '—'}
             </span>
           </div>
         </section>
