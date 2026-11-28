@@ -22,7 +22,7 @@ import { MONTH_FULL, ShuttleReportData, VehicleRecord } from './types/shuttle';
 import { exportNormalizedCsv, parseShuttleCsv } from './utils/csvParser';
 import { formatMonthRangeLabel } from './utils/formatters';
 
-import defaultCsvRaw from '../public/assets/aistudio/ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027_c5eccdb2?raw';
+import { DEFAULT_SHUTTLE_CSV } from './data/defaultShuttleCsv';
 
 type ReportTab = 'overview' | 'fleet' | 'submissions' | 'tariff';
 
@@ -52,7 +52,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
   const [reportData, setReportData] = useState<ShuttleReportData | null>(() => {
     try {
-      const parsed = parseShuttleCsv(defaultCsvRaw, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
+      const parsed = parseShuttleCsv(DEFAULT_SHUTTLE_CSV, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
       return parsed.vehicles.length > 0 ? parsed : null;
     } catch {
       return null;
@@ -88,7 +88,10 @@ export default function App() {
     }
 
     try {
-      const fallback = parseShuttleCsv(defaultCsvRaw, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
+      const fallback = parseShuttleCsv(
+        DEFAULT_SHUTTLE_CSV,
+        'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027'
+      );
       if (fallback.vehicles.length > 0) {
         setReportData(fallback);
         setIsCustomSource(false);
