@@ -9,27 +9,29 @@ import {
   Percent,
   Printer,
   RotateCcw,
+  ShoppingBag,
   Upload,
   Wallet,
   X,
 } from 'lucide-react';
 import { ExecutiveSummary } from './components/ExecutiveSummary';
 import { FleetMatrix } from './components/FleetMatrix';
+import { LazmartView } from './components/LazmartView';
 import { SubmissionsView } from './components/SubmissionsView';
 import { TariffView } from './components/TariffView';
 import { VehicleDrawer } from './components/VehicleDrawer';
-import { MONTH_FULL, ShuttleReportData, VehicleRecord } from './types/shuttle';
-import { exportNormalizedCsv, parseShuttleCsv } from './utils/csvParser';
-import { formatMonthRangeLabel } from './utils/formatters';
-
 import { DEFAULT_SHUTTLE_CSV } from './data/defaultShuttleCsv';
+import { LazmartReportData, MONTH_FULL, ShuttleReportData, VehicleRecord } from './types/shuttle';
+import { exportLazmartCsv, exportNormalizedCsv, parseShuttleCsv } from './utils/csvParser';
+import { formatMonthRangeLabel } from './utils/formatters';
+import { parseUploadedFile } from './utils/workbookParser';
 
-type ReportTab = 'overview' | 'fleet' | 'submissions' | 'tariff';
+type ReportTab = 'overview' | 'fleet' | 'submissions' | 'tariff' | 'lazmart';
 
 const DEFAULT_CSV_PATH = '/assets/aistudio/ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027_c5eccdb2';
 
-const NAV_ITEMS: {
-  id: ReportTab;
+const AJ_NAV_ITEMS: {
+  id: Exclude<ReportTab, 'lazmart'>;
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -40,6 +42,21 @@ const NAV_ITEMS: {
   { id: 'tariff', label: 'Realisasi Tarif', shortLabel: 'Tarif', icon: Percent },
 ];
 
+const ALL_NAV_ITEMS: {
+  id: ReportTab;
+  label: string;
+  shortLabel: string;
+  sheetGroup: 'AJ 2026–2027' | 'Lazmart';
+}[] = [
+  ...AJ_NAV_ITEMS.map((item) => ({ ...item, sheetGroup: 'AJ 2026–2027' as const })),
+  {
+    id: 'lazmart',
+    label: 'Belanja Lazmart',
+    shortLabel: 'Belanja Lazmart',
+    sheetGroup: 'Lazmart',
+  },
+];
+
 const RANGE_PRESETS: { label: string; start: number; end: number }[] = [
   { label: 'Semua (Jan–Des)', start: 0, end: 11 },
   { label: 'Data Aktif (Jan–Nov)', start: 0, end: 10 },
@@ -48,12 +65,24 @@ const RANGE_PRESETS: { label: string; start: number; end: number }[] = [
   { label: 'Jul–Nov', start: 6, end: 10 },
 ];
 
+const LAZMART_STORAGE_KEY = 'lazuardi_lazmart_data_v2';
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ReportTab>('overview');
-  const [reportData, setReportData] = useState<ShuttleReportData | null>(() => {
+  const [ajData, setAjData] = useState<ShuttleReportData | null>(() => {
     try {
       const parsed = parseShuttleCsv(DEFAULT_SHUTTLE_CSV, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
       return parsed.vehicles.length > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [lazmartData, setLazmartData] = useState<LazmartReportData | null>(() => {
+    try {
+      const saved = localStorage.getItem(LAZMART_STORAGE_KEY);
+      if (!saved) return null;
+      const parsed = JSON.parse(saved) as LazmartReportData;
+      return parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0 ? parsed : null;
     } catch {
       return null;
     }
@@ -67,8 +96,24 @@ export default function App() {
   const [endMonth, setEndMonth] = useState<number>(11);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadDefaultCsv = useCallback(async () => {
+  const saveLazmartData = useCallback((next: LazmartReportData | null) => {
+    setLazmartData(next);
+    try {
+      if (next) {
+        localStorage.setItem(LAZMART_STORAGE_KEY, JSON.stringify(next));
+      } else {
+        localStorage.removeItem(LAZMART_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const loadDefaultCsv = useCallback(async (clearLazmart = false) => {
     setError(null);
+    if (clearLazmart) {
+      saveLazmartData(null);
+    }
     try {
       const response = await fetch(DEFAULT_CSV_PATH);
       if (response.ok) {
@@ -76,7 +121,7 @@ export default function App() {
         if (!text.trim().startsWith('<')) {
           const parsed = parseShuttleCsv(text, 'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027');
           if (parsed.vehicles.length > 0) {
-            setReportData(parsed);
+            setAjData(parsed);
             setIsCustomSource(false);
             setLoading(false);
             return;
@@ -93,7 +138,7 @@ export default function App() {
         'ANALISIS__DATA_LAZMART_DAN_AJ_2026-2027'
       );
       if (fallback.vehicles.length > 0) {
-        setReportData(fallback);
+        setAjData(fallback);
         setIsCustomSource(false);
       } else {
         setError('Format berkas CSV tidak dikenali.');
@@ -103,10 +148,10 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [saveLazmartData]);
 
   useEffect(() => {
-    loadDefaultCsv();
+    loadDefaultCsv(false);
   }, [loadDefaultCsv]);
 
   const handleStartMonthChange = (newStart: number) => {
@@ -123,33 +168,58 @@ export default function App() {
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const content = String(reader.result ?? '');
-        const parsed = parseShuttleCsv(content, file.name);
-        if (parsed.vehicles.length === 0) {
-          setError('Berkas yang diunggah tidak memuat tabel armada antar jemput yang valid.');
-          return;
-        }
-        setError(null);
-        setReportData(parsed);
-        setIsCustomSource(true);
-        setSelectedVehicle(null);
-      } catch {
-        setError('Gagal memproses berkas CSV. Pastikan format kolom sesuai template.');
+    setError(null);
+    try {
+      const preferredTarget = activeTab === 'lazmart' ? 'lazmart' : 'auto';
+      const result = await parseUploadedFile(file, preferredTarget);
+
+      if (!result.ajData && !result.lazmartData) {
+        setError(
+          'Berkas yang diunggah tidak memuat data sheet AJ 2026–2027 maupun Lazmart yang valid.'
+        );
+        return;
       }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+
+      if (result.ajData) {
+        setAjData(result.ajData);
+      }
+      if (result.lazmartData) {
+        saveLazmartData(result.lazmartData);
+        if (!result.ajData) {
+          setActiveTab('lazmart');
+        }
+      }
+
+      setIsCustomSource(true);
+      setSelectedVehicle(null);
+    } catch {
+      setError('Gagal memproses berkas. Pastikan format .xlsx, .xls, atau .csv valid.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleExportCsv = () => {
-    if (!reportData) return;
-    const csvContent = exportNormalizedCsv(reportData, startMonth, endMonth);
+    if (activeTab === 'lazmart') {
+      if (!lazmartData) return;
+      const csvContent = exportLazmartCsv(lazmartData);
+      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Laporan_Belanja_Lazmart_2026.csv';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      return;
+    }
+
+    if (!ajData) return;
+    const csvContent = exportNormalizedCsv(ajData, startMonth, endMonth);
     const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -167,17 +237,86 @@ export default function App() {
   };
 
   const rangeTotalPendapatan = useMemo(() => {
-    if (!reportData) return 0;
+    if (!ajData) return 0;
     let total = 0;
     for (let i = startMonth; i <= endMonth; i++) {
-      total += reportData.computedMonthlyPendapatanTotals[i] ?? 0;
+      total += ajData.computedMonthlyPendapatanTotals[i] ?? 0;
     }
     return total;
-  }, [reportData, startMonth, endMonth]);
+  }, [ajData, startMonth, endMonth]);
 
-  const activeNav = NAV_ITEMS.find((item) => item.id === activeTab) ?? NAV_ITEMS[0];
+  const activeNav = ALL_NAV_ITEMS.find((item) => item.id === activeTab) ?? ALL_NAV_ITEMS[0];
+  const isLazmartTab = activeTab === 'lazmart';
   const rangeLabel = formatMonthRangeLabel(startMonth, endMonth, true);
   const monthCount = endMonth - startMonth + 1;
+
+  const canExport = isLazmartTab ? Boolean(lazmartData) : Boolean(ajData);
+
+  const renderSidebarNav = (closeMobile?: () => void) => (
+    <nav className="flex-1 p-4 space-y-6" aria-label="Menu laporan utama">
+      <div>
+        <div className="px-3 mb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+          Sheet AJ 2026–2027 (Antar Jemput)
+        </div>
+        <div className="space-y-1">
+          {AJ_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  closeMobile?.();
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
+                  active
+                    ? 'bg-teal-50 text-teal-800'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${active ? 'text-teal-700' : 'text-slate-400'}`}
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="pt-4 border-t border-slate-100">
+        <div className="px-3 mb-2 text-[11px] font-semibold tracking-wide text-slate-400">
+          Sheet Lazmart (Belanja)
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('lazmart');
+            closeMobile?.();
+          }}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
+            activeTab === 'lazmart'
+              ? 'bg-teal-50 text-teal-800'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <span className="flex items-center gap-3 min-w-0">
+            <ShoppingBag
+              className={`w-4 h-4 shrink-0 ${
+                activeTab === 'lazmart' ? 'text-teal-700' : 'text-slate-400'
+              }`}
+            />
+            <span className="truncate">Belanja Lazmart</span>
+          </span>
+          <span className="text-[11px] font-normal text-slate-400 shrink-0">
+            {lazmartData ? 'Terisi' : 'Kosong'}
+          </span>
+        </button>
+      </div>
+    </nav>
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -185,37 +324,23 @@ export default function App() {
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 no-print">
         <div className="h-16 px-6 flex items-center border-b border-slate-200">
           <span className="text-base font-bold tracking-tight text-slate-900 font-display whitespace-nowrap">
-            Lazuardi Shuttle
+            Lazuardi Laporan
           </span>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1" aria-label="Menu laporan utama">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
-                  active
-                    ? 'bg-teal-50 text-teal-800'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                }`}
-              >
-                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-teal-700' : 'text-slate-400'}`} />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        {renderSidebarNav()}
 
         <div className="p-4 border-t border-slate-200 text-xs text-slate-500 space-y-1.5">
-          <div className="font-medium text-slate-700">Tahun Ajaran 2026–2027</div>
-          <div>Periode Aktif: {formatMonthRangeLabel(startMonth, endMonth)}</div>
+          <div className="font-medium text-slate-700">
+            Sheet Aktif: {activeNav.sheetGroup}
+          </div>
+          <div>Periode: {formatMonthRangeLabel(startMonth, endMonth)}</div>
           <div className="font-mono text-[11px] text-slate-400 truncate">
-            {reportData?.vehicles.length ?? 10} Armada Terdaftar
+            {isLazmartTab
+              ? lazmartData
+                ? `${lazmartData.rows.length} Baris Belanja`
+                : 'Menunggu berkas Lazmart'
+              : `${ajData?.vehicles.length ?? 10} Armada Terdaftar`}
           </div>
         </div>
       </aside>
@@ -232,7 +357,7 @@ export default function App() {
           >
             <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
               <span className="text-base font-bold text-slate-900 font-display">
-                Lazuardi Shuttle
+                Lazuardi Laporan
               </span>
               <button
                 type="button"
@@ -243,30 +368,7 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <nav className="p-4 space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileNavOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
-                      active
-                        ? 'bg-teal-50 text-teal-800'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-teal-700' : 'text-slate-400'}`} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+            {renderSidebarNav(() => setMobileNavOpen(false))}
           </aside>
         </div>
       )}
@@ -285,12 +387,12 @@ export default function App() {
               <Menu className="w-5 h-5" />
             </button>
             <span className="text-sm font-semibold text-slate-900 whitespace-nowrap shrink-0">
-              Laporan Antar Jemput
+              Laporan Lazmart &amp; AJ
             </span>
           </div>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            {NAV_ITEMS.map((item) => {
+            {ALL_NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
@@ -326,11 +428,13 @@ export default function App() {
           {/* Print-only Formal Report Header */}
           <div className="hidden print:block pb-4 mb-6 border-b border-slate-300">
             <h1 className="text-xl font-bold text-slate-900">
-              Laporan Analisis Antar Jemput Siswa — Lazuardi
+              {isLazmartTab
+                ? 'Laporan Belanja Lazmart — Lazuardi'
+                : 'Laporan Analisis Antar Jemput Siswa — Lazuardi'}
             </h1>
             <p className="text-xs text-slate-600 mt-1">
-              Periode: {rangeLabel} ({monthCount} bulan) · Bagian: {activeNav.label} · Sumber:{' '}
-              {reportData?.sourceName}
+              Sheet: {activeNav.sheetGroup} · Periode: {rangeLabel} ({monthCount} bulan) · Bagian:{' '}
+              {activeNav.label}
             </p>
           </div>
 
@@ -338,13 +442,21 @@ export default function App() {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-slate-200 no-print">
             <div>
               <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                <span>Tahun Ajaran 2026–2027</span>
+                <span className="font-semibold text-teal-800">
+                  Sheet {activeNav.sheetGroup}
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>{reportData?.vehicles.length ?? 10} Unit Armada</span>
+                <span>
+                  {isLazmartTab
+                    ? 'Data Belanja Lazmart (Terpisah dari Antar Jemput)'
+                    : `Tahun Ajaran 2026–2027 · ${ajData?.vehicles.length ?? 10} Unit Armada`}
+                </span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1 font-mono text-slate-600">
                   <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
-                  {reportData?.sourceName ?? 'Memuat berkas...'}
+                  {isLazmartTab
+                    ? lazmartData?.sourceName ?? 'Belum diunggah'
+                    : ajData?.sourceName ?? 'Memuat berkas...'}
                 </span>
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-1.5">
@@ -356,7 +468,7 @@ export default function App() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,text/csv"
+                accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                 onChange={handleFileUpload}
                 className="hidden"
               />
@@ -366,13 +478,13 @@ export default function App() {
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
               >
                 <Upload className="w-3.5 h-3.5 text-slate-500" />
-                <span>Unggah CSV Baru</span>
+                <span>Unggah Excel / CSV</span>
               </button>
 
               {isCustomSource && (
                 <button
                   type="button"
-                  onClick={loadDefaultCsv}
+                  onClick={() => loadDefaultCsv(true)}
                   className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
@@ -383,11 +495,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExportCsv}
-                disabled={!reportData}
+                disabled={!canExport}
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5 text-slate-500" />
-                <span>Unduh CSV ({formatMonthRangeLabel(startMonth, endMonth)})</span>
+                <span>
+                  {isLazmartTab
+                    ? 'Unduh CSV Lazmart'
+                    : `Unduh CSV AJ (${formatMonthRangeLabel(startMonth, endMonth)})`}
+                </span>
               </button>
             </div>
           </div>
@@ -506,27 +622,37 @@ export default function App() {
             </div>
           )}
 
-          {/* Error State */}
+          {/* Error Banner */}
           {!loading && error && (
-            <div className="bg-white border border-rose-200 rounded-xl p-8 text-center max-w-lg mx-auto my-12">
-              <h2 className="text-base font-semibold text-slate-900">Gagal Memuat Laporan</h2>
-              <p className="text-xs text-slate-600 mt-1.5">{error}</p>
+            <div className="mb-6 bg-white border border-rose-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-rose-800 font-medium">{error}</p>
               <button
                 type="button"
-                onClick={loadDefaultCsv}
-                className="mt-4 px-4 py-2 text-xs font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition-colors"
+                onClick={() => setError(null)}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900"
               >
-                Muat Ulang Data
+                Tutup
               </button>
             </div>
           )}
 
           {/* Active Tab View */}
-          {!loading && !error && reportData && (
+          {!loading && isLazmartTab && (
+            <LazmartView
+              data={lazmartData}
+              startMonth={startMonth}
+              endMonth={endMonth}
+              onRequestUpload={() => fileInputRef.current?.click()}
+              onLoadPastedData={(parsed) => saveLazmartData(parsed)}
+              onClearData={() => saveLazmartData(null)}
+            />
+          )}
+
+          {!loading && !isLazmartTab && ajData && (
             <>
               {activeTab === 'overview' && (
                 <ExecutiveSummary
-                  data={reportData}
+                  data={ajData}
                   startMonth={startMonth}
                   endMonth={endMonth}
                   onSelectVehicle={setSelectedVehicle}
@@ -535,7 +661,7 @@ export default function App() {
               )}
               {activeTab === 'fleet' && (
                 <FleetMatrix
-                  data={reportData}
+                  data={ajData}
                   startMonth={startMonth}
                   endMonth={endMonth}
                   onSelectVehicle={setSelectedVehicle}
@@ -543,13 +669,13 @@ export default function App() {
               )}
               {activeTab === 'submissions' && (
                 <SubmissionsView
-                  data={reportData}
+                  data={ajData}
                   startMonth={startMonth}
                   endMonth={endMonth}
                 />
               )}
               {activeTab === 'tariff' && (
-                <TariffView data={reportData} startMonth={startMonth} endMonth={endMonth} />
+                <TariffView data={ajData} startMonth={startMonth} endMonth={endMonth} />
               )}
             </>
           )}

@@ -84,3 +84,33 @@ export interface ShuttleReportData {
     sheetExternal: number;
   };
 }
+
+export interface LazmartItemRow {
+  rowIndex: number;
+  cells: string[];
+  label: string;
+  category: string | null;
+  monthlyAmounts: (number | null)[];
+  dateMonthIdx: number | null;
+  rowTotal: number;
+  isCogsRow?: boolean;
+}
+
+export interface LazmartReportData {
+  sheetName: string;
+  sourceName: string;
+  title: string;
+  headers: string[];
+  rows: LazmartItemRow[];
+  hasMonthlyColumns: boolean;
+  monthColIndices: (number | null)[];
+  numericColIndices: number[];
+  amountColIndex: number | null;
+  dateColIndex: number | null;
+  categoryColIndex: number | null;
+  hasCogsRow: boolean;
+  hasCogsColumn: boolean;
+  monthlyTotals: number[];
+  grandTotal: number;
+}
+
